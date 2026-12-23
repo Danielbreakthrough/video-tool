@@ -1,75 +1,88 @@
 'use client'
 
-import { useState } from 'react'
-import { Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
+import { useEffect, useState } from 'react'
+import { Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { checkAuth, defaultApiUrl, fetchHealth, type Connection } from '@/lib/studio-api'
-import { Field } from './fields'
+import { fetchHealth, type Connection, type Health } from '@/lib/studio-api'
 
 export function ConnectionDialog({
   open,
   onOpenChange,
   connection,
-  onSave,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   connection: Connection
   onSave: (c: Connection) => void
 }) {
-  const [url, setUrl] = useState(connection.url)
-  const [password, setPassword] = useState(connection.password)
-  const [testing, setTesting] = useState(false)
+  const [health, setHealth] = useState<Health | null>(null)
+  const [error, setError] = useState('')
+  const [checking, setChecking] = useState(false)
 
-  const test = async () => {
-    setTesting(true)
-    const c = { url: url.trim().replace(/\/$/, '') || defaultApiUrl(), password }
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    setChecking(true)
+    setError('')
+    fetchHealth(connection)
+      .then((h) => alive && setHealth(h))
+      .catch((e) => alive && setError((e as Error).message))
+      .finally(() => alive && setChecking(false))
+    return () => {
+      alive = false
+    }
+  }, [open, connection])
+
+  const recheck = async () => {
+    setChecking(true)
+    setError('')
     try {
-      const h = await fetchHealth(c)
-      if (h.passwordRequired) await checkAuth(c)
-      if (!h.ffmpeg) toast.warning('Connected, but ffmpeg is missing on the server.')
-      else toast.success('Connected to the render server.')
-      onSave(c)
-      onOpenChange(false)
+      setHealth(await fetchHealth(connection))
     } catch (e) {
-      toast.error((e as Error).message)
+      setHealth(null)
+      setError((e as Error).message)
     } finally {
-      setTesting(false)
+      setChecking(false)
     }
   }
+
+  const rows = [
+    { label: 'Video encoder (ffmpeg)', ok: health?.ffmpeg, text: health?.ffmpeg ? 'Ready' : 'Missing' },
+    { label: 'Fonts loaded', ok: (health?.fonts ?? 0) > 0, text: `${health?.fonts ?? 0} fonts` },
+    { label: 'Transitions', ok: true, text: `${health?.transitions?.length ?? 11} available` },
+  ]
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Render server</DialogTitle>
+          <DialogTitle>Renderer</DialogTitle>
           <DialogDescription>
-            The Python backend that draws and encodes your video. Use your Render URL in production. Free Render servers sleep, so the first call can take about a minute.
+            Rendering runs inside this app, so there is no separate server to configure. Each step saves a checkpoint, so a render that
+            times out or is interrupted can continue from where it stopped.
           </DialogDescription>
         </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            test()
-          }}
-        >
-          <Field label="Server URL" htmlFor="api-url" hint={`Default: ${defaultApiUrl()}`}>
-            <Input id="api-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-api.onrender.com" />
-          </Field>
-          <Field label="Password" htmlFor="api-pw" hint="Matches APP_PASSWORD on the server. Saved only in this browser.">
-            <Input id="api-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-          </Field>
-          <DialogFooter>
-            <Button type="submit" disabled={testing}>
-              {testing && <Loader2 className="animate-spin" aria-hidden />}
-              Test & save
-            </Button>
-          </DialogFooter>
-        </form>
+        <div className="flex flex-col gap-3">
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <dl className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
+            {rows.map((row) => (
+              <div key={row.label} className="flex items-center justify-between gap-3">
+                <dt>{row.label}</dt>
+                <dd className="flex items-center gap-2 font-medium">
+                  <span aria-hidden className={row.ok ? 'size-2 rounded-full bg-chart-ok' : 'size-2 rounded-full bg-marker'} />
+                  {row.text}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={recheck} disabled={checking}>
+            {checking ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+            Check again
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

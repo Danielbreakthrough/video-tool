@@ -32,7 +32,7 @@ export function StudioHeader({
     errorRetryInterval: 15000,
   })
   const status = error ? 'offline' : isLoading ? 'checking' : data?.ffmpeg ? 'online' : 'degraded'
-  const statusLabel = { offline: 'Server offline', checking: 'Connecting…', online: data?.busy ? `Server busy (${data.busy})` : 'Server ready', degraded: 'ffmpeg missing' }[status]
+  const statusLabel = { offline: 'Renderer offline', checking: 'Checking renderer…', online: 'Renderer ready', degraded: 'ffmpeg missing' }[status]
 
   const exportProject = () => {
     const blob = new Blob([JSON.stringify(studio.project, null, 2)], { type: 'application/json' })

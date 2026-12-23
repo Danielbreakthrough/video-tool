@@ -1,36 +1,21 @@
 import type { Project } from './studio-types'
 
-const API_KEY = 'wbs-api-url'
-const PW_KEY = 'wbs-password'
-
-const PUBLIC_APP_PASSWORD = process.env.NEXT_PUBLIC_APP_PASSWORD || ''
-
 export interface Connection {
   url: string
   password: string
 }
 
+// Rendering runs inside this Next.js app, so requests go to the same origin.
 export function defaultApiUrl() {
-  return (process.env.NEXT_PUBLIC_API_URL || '/backend').replace(/\/$/, '')
+  return ''
 }
 
 export function loadConnection(): Connection {
-  if (typeof window === 'undefined') {
-    return {
-      url: defaultApiUrl(),
-      password: PUBLIC_APP_PASSWORD,
-    }
-  }
-
-  return {
-    url: (localStorage.getItem(API_KEY) || defaultApiUrl()).replace(/\/$/, ''),
-    password: localStorage.getItem(PW_KEY) || PUBLIC_APP_PASSWORD,
-  }
+  return { url: defaultApiUrl(), password: '' }
 }
 
-export function saveConnection(c: Connection) {
-  localStorage.setItem(API_KEY, c.url.replace(/\/$/, '') || defaultApiUrl())
-  localStorage.setItem(PW_KEY, c.password)
+export function saveConnection(_c: Connection) {
+  // Kept for backwards compatibility; the renderer no longer needs a server URL.
 }
 
 export interface Health {
@@ -39,6 +24,8 @@ export interface Health {
   fonts: number
   passwordRequired: boolean
   busy: number
+  transitions?: string[]
+  themes?: string[]
 }
 
 export interface Chapter {
@@ -47,9 +34,12 @@ export interface Chapter {
   stamp: string
 }
 
+export type JobStage = 'tts' | 'audio' | 'render' | 'finalize' | 'done'
+
 export interface JobStatus {
   id: string
   status: 'queued' | 'running' | 'done' | 'error' | 'cancelled'
+  stage?: JobStage
   progress: number
   message: string
   log?: string
@@ -57,6 +47,8 @@ export interface JobStatus {
   title: string
   elapsed?: number
   files?: string[]
+  version: number
+  hasMore: boolean
   report?: {
     duration: number
     chapters: Chapter[]
@@ -93,7 +85,7 @@ async function call<T>(
     })
   } catch {
     throw new ApiError(
-      'Cannot reach the render server. Check the server URL, or wake it up on Render.',
+      'Cannot reach the renderer. Check your connection and try again.',
       0,
     )
   }
@@ -115,6 +107,13 @@ export const checkAuth = (c: Connection) =>
 
 export const fetchJob = (c: Connection, id: string) =>
   call<JobStatus>(c, `/api/jobs/${id}`)
+
+export const stepJob = (c: Connection, id: string, version?: number) =>
+  call<JobStatus>(c, `/api/jobs/${id}/step`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(version === undefined ? {} : { version }),
+  })
 
 export const cancelJob = (c: Connection, id: string) =>
   call<JobStatus>(c, `/api/jobs/${id}/cancel`, { method: 'POST' })

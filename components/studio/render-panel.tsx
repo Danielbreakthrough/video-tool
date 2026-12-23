@@ -1,14 +1,15 @@
 'use client'
 
-import { useState } from 'react'
-import useSWR from 'swr'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Clapperboard, Copy, Download, FileText, ImageIcon, Loader2, Square } from 'lucide-react'
+import { Check, Clapperboard, Copy, Download, FileText, ImageIcon, Loader2, Play, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { cancelJob, fetchJob, fileUrl, startRender, type Connection, type JobStatus } from '@/lib/studio-api'
+import { cancelJob, fetchJob, fileUrl, startRender, stepJob, type Connection, type JobStatus } from '@/lib/studio-api'
 import { estimateSeconds, formatTime, projectNotices, sceneNotices } from '@/lib/studio-estimate'
 import type { Studio } from '@/hooks/use-studio'
 import { NoticeList } from './fields'
+
+const JOB_KEY = 'wbs-active-job'
 
 function Chapters({ job }: { job: JobStatus }) {
   const [copied, setCopied] = useState(false)
@@ -40,24 +41,142 @@ function Chapters({ job }: { job: JobStatus }) {
 
 export function RenderPanel({ studio, connection, onNeedConnection }: { studio: Studio; connection: Connection; onNeedConnection: () => void }) {
   const { project, assets } = studio
-  const [jobId, setJobId] = useState<string | null>(null)
+  const [job, setJob] = useState<JobStatus | null>(null)
   const [starting, setStarting] = useState(false)
+  const [stepping, setStepping] = useState(false)
+  const [interrupted, setInterrupted] = useState(false)
+  const activeRef = useRef(false)
+  const cancelRef = useRef(false)
 
-  const { data: job } = useSWR(jobId ? ['job', jobId, connection.url] : null, () => fetchJob(connection, jobId!), {
-    refreshInterval: (j) => (j && ['done', 'error', 'cancelled'].includes(j.status) ? 0 : 1500),
-  })
+  const remember = useCallback((id: string | null) => {
+    try {
+      if (id) localStorage.setItem(JOB_KEY, id)
+      else localStorage.removeItem(JOB_KEY)
+    } catch {
+      // Storage can be unavailable in private browsing; the job still works in this tab.
+    }
+  }, [])
+
+  useEffect(() => {
+    let saved: string | null = null
+    try {
+      saved = localStorage.getItem(JOB_KEY)
+    } catch {
+      saved = null
+    }
+    if (!saved) return
+    let alive = true
+    fetchJob(connection, saved)
+      .then((st) => {
+        if (!alive) return
+        if (st.status === 'cancelled') {
+          remember(null)
+          return
+        }
+        setJob(st)
+        setInterrupted(st.status === 'running' || st.status === 'queued')
+      })
+      .catch(() => {
+        if (alive) remember(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [connection, remember])
+
+  const drive = useCallback(
+    async (id: string, version?: number) => {
+      if (activeRef.current) return
+      activeRef.current = true
+      cancelRef.current = false
+      setInterrupted(false)
+      setStepping(true)
+      let v = version
+      try {
+        for (;;) {
+          let res: JobStatus
+          try {
+            res = await stepJob(connection, id, v)
+          } catch (err) {
+            const e = err as Error & { status?: number }
+            if (e.status === 404) {
+              toast.error(e.message)
+              remember(null)
+              setJob(null)
+              break
+            }
+            if (e.status === 409) {
+              // Another step for this job is still finishing on the server.
+              await new Promise((r) => setTimeout(r, 1500))
+              continue
+            }
+            // A dropped request or a function timeout: refresh once and let the user continue.
+            const latest = await fetchJob(connection, id).catch(() => null)
+            if (latest) {
+              setJob(latest)
+              v = latest.version
+              if (latest.status === 'done' || latest.status === 'error' || latest.status === 'cancelled') break
+              if (latest.status === 'running' || latest.status === 'queued') setInterrupted(true)
+            }
+            toast.error('The render paused before it finished. Your progress is saved.')
+            break
+          }
+          if (cancelRef.current) {
+            // The cancel handler already shows the final state; keep it unless the job truly finished.
+            if (res.status === 'done' || res.status === 'cancelled') setJob(res)
+            break
+          }
+          setJob(res)
+          v = res.version
+          if (res.status === 'done' || res.status === 'cancelled' || res.status === 'error' || !res.hasMore) break
+        }
+      } finally {
+        activeRef.current = false
+        setStepping(false)
+      }
+    },
+    [connection, remember],
+  )
+
+  useEffect(() => {
+    if (!stepping || !job?.id) return
+    const id = job.id
+    const timer = setInterval(async () => {
+      const latest = await fetchJob(connection, id).catch(() => null)
+      if (!latest) return
+      setJob((current) =>
+        current && current.id === id && latest.version > current.version && (latest.status === 'running' || latest.status === 'queued')
+          ? latest
+          : current,
+      )
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [stepping, job?.id, connection])
 
   const missingImages = project.scenes.filter((s) => (s.type === 'image' || s.type === 'sketch') && !(s.imageKey && assets.images[s.imageKey])).length
   const notices = projectNotices(project, missingImages)
   const sceneErrors = project.scenes.filter((s) => sceneNotices(project, s, !!(s.imageKey && assets.images[s.imageKey])).some((n) => n.severity === 'error'))
   const blocked = sceneErrors.length > 0
-  const running = job && (job.status === 'queued' || job.status === 'running')
+  const busy = job && (job.status === 'queued' || job.status === 'running')
+  const showProgress = !!busy || stepping
 
   const render = async () => {
     setStarting(true)
     try {
       const { id } = await startRender(connection, project, assets)
-      setJobId(id)
+      remember(id)
+      setJob({
+        id,
+        status: 'queued',
+        stage: 'tts',
+        progress: 0,
+        message: 'Starting',
+        warnings: [],
+        title: '',
+        version: 0,
+        hasMore: true,
+      })
+      void drive(id)
     } catch (e) {
       const err = e as Error & { status?: number }
       toast.error(err.message)
@@ -65,6 +184,18 @@ export function RenderPanel({ studio, connection, onNeedConnection }: { studio: 
     } finally {
       setStarting(false)
     }
+  }
+
+  const resume = () => {
+    if (job) void drive(job.id, job.version)
+  }
+
+  const cancel = async () => {
+    if (!job) return
+    cancelRef.current = true
+    const res = await cancelJob(connection, job.id).catch(() => null)
+    if (res) setJob(res)
+    remember(null)
   }
 
   return (
@@ -83,11 +214,11 @@ export function RenderPanel({ studio, connection, onNeedConnection }: { studio: 
         </p>
       )}
 
-      {running ? (
+      {showProgress && job ? (
         <div className="flex flex-col gap-3" aria-live="polite">
           <div className="flex items-center justify-between text-sm">
             <span className="flex items-center gap-2">
-              <Loader2 className="size-4 animate-spin" aria-hidden />
+              {stepping && <Loader2 className="size-4 animate-spin" aria-hidden />}
               {job.message}
             </span>
             <span className="tabular-nums text-muted-foreground">{`${Math.round(job.progress)}%`}</span>
@@ -95,16 +226,26 @@ export function RenderPanel({ studio, connection, onNeedConnection }: { studio: 
           <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={Math.round(job.progress)} aria-valuemin={0} aria-valuemax={100} aria-label="Render progress">
             <div className="h-full rounded-full bg-marker transition-[width] duration-500" style={{ width: `${job.progress}%` }} />
           </div>
-          <Button
-            variant="outline"
-            onClick={async () => {
-              await cancelJob(connection, job.id).catch(() => {})
-              setJobId(null)
-            }}
-          >
-            <Square aria-hidden />
-            Cancel
-          </Button>
+          {stepping ? (
+            <Button variant="outline" onClick={cancel}>
+              <Square aria-hidden />
+              Cancel
+            </Button>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-muted-foreground">
+                {interrupted ? 'Rendering paused before it finished. Your progress is saved.' : 'This render has more work queued.'}
+              </p>
+              <Button className="h-10 bg-marker text-marker-foreground hover:bg-marker/90" onClick={resume}>
+                <Play aria-hidden />
+                Continue rendering
+              </Button>
+              <Button variant="outline" onClick={cancel}>
+                <Square aria-hidden />
+                Cancel
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
         <Button size="lg" className="h-11 bg-marker text-marker-foreground hover:bg-marker/90" onClick={render} disabled={starting || blocked}>
@@ -117,6 +258,11 @@ export function RenderPanel({ studio, connection, onNeedConnection }: { studio: 
         <div className="flex flex-col gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
           <p className="font-medium">{job.message}</p>
           {job.log && <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs">{job.log}</pre>}
+          <Button variant="outline" className="self-start" onClick={resume}>
+            <Play aria-hidden />
+            Continue from checkpoint
+          </Button>
+          <p className="text-xs text-destructive/80">Your finished boards are saved. Continuing retries from the last checkpoint.</p>
         </div>
       )}
 

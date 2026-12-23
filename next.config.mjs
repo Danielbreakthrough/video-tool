@@ -1,15 +1,16 @@
 /** @type {import('next').NextConfig} */
-const backend = (process.env.BACKEND_URL || 'http://localhost:5000').replace(/\/$/, '')
-
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   images: {
     unoptimized: true,
   },
-  async rewrites() {
-    return [{ source: '/backend/:path*', destination: `${backend}/:path*` }]
+  serverExternalPackages: ['@napi-rs/canvas', 'ffmpeg-static', 'ffprobe-static', 'msedge-tts'],
+  outputFileTracingIncludes: {
+    '/api/**/*': [
+      './lib/engine/fonts/**/*',
+      './node_modules/ffmpeg-static/**/*',
+      './node_modules/ffprobe-static/**/*',
+      './node_modules/@napi-rs/canvas/**/*',
+    ],
   },
   async headers() {
     return [
