@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import useSWR from 'swr'
-import { isAiProvider, type AiConfig, type AiProvider, type AiSettings } from '@/lib/ai/types'
+import { IMAGE_PROVIDER, isAiProvider, type AiConfig, type AiProvider, type AiSettings } from '@/lib/ai/types'
 import { fetchAiConfig, type Connection } from '@/lib/studio-api'
 
 const STORAGE_KEY = 'wbs-ai-settings-v1'
@@ -22,7 +22,7 @@ export function useAiSettings(connection: Connection): AiState {
     () => fetchAiConfig(connection),
     { revalidateOnFocus: true, shouldRetryOnError: true },
   )
-  const [settings, setSettings] = useState<AiSettings>({ text: 'cloudflare', image: 'cloudflare' })
+  const [settings, setSettings] = useState<AiSettings>({ text: 'cloudflare', image: IMAGE_PROVIDER })
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
@@ -32,7 +32,8 @@ export function useAiSettings(connection: Connection): AiState {
         const parsed = JSON.parse(raw) as Partial<AiSettings> | null
         setSettings({
           text: isAiProvider(parsed?.text) ? parsed.text : 'cloudflare',
-          image: isAiProvider(parsed?.image) ? parsed.image : 'cloudflare',
+          // Older builds could save OpenRouter for images; images always stay on Workers AI.
+          image: IMAGE_PROVIDER,
         })
       }
     } catch {
@@ -51,6 +52,7 @@ export function useAiSettings(connection: Connection): AiState {
   }, [settings, loaded])
 
   const setProvider = useCallback((kind: 'text' | 'image', provider: AiProvider) => {
+    if (kind === 'image') return
     if (!isAiProvider(provider)) return
     setSettings((prev) => ({ ...prev, [kind]: provider }))
   }, [])

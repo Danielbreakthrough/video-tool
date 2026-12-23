@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useAiJob } from '@/hooks/use-ai-job'
 import type { AiState } from '@/hooks/use-ai-settings'
-import { aiProviderLabel } from '@/lib/ai/types'
+import { IMAGE_PROVIDER, aiProviderLabel } from '@/lib/ai/types'
 import {
   aiJobImageUrl,
   createImageJob,
@@ -117,10 +117,12 @@ export function StoryScriptReview({
   const syncedScriptJobRef = useRef('')
 
   const textProvider = ai.settings.text
-  const imageProvider = ai.settings.image
+  const imageProvider = IMAGE_PROVIDER
   const textInfo = ai.config?.ai.text.providers[textProvider]
+  const textFallback = ai.config?.ai.text.fallback
+  const textFallbackInfo = textProvider === 'cloudflare' && textFallback ? ai.config?.ai.text.providers[textFallback] : undefined
   const imageInfo = ai.config?.ai.image.providers[imageProvider]
-  const textMissing = !!textInfo && !textInfo.available
+  const textMissing = !!textInfo && !textInfo.available && !textFallbackInfo?.available
   const imageMissing = !!imageInfo && !imageInfo.available
 
   const scriptJobState = scriptJob.job && scriptJob.job.kind === 'script' ? scriptJob.job : null
@@ -237,7 +239,7 @@ export function StoryScriptReview({
       return
     }
     if (textMissing) {
-      setError(`The selected text provider is not configured. Add ${textInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.`)
+      setError(`Text generation is not configured. Add ${textInfo?.envVars.join(' and ')} to the project environment variables, or add OPENROUTER_API_KEY to use the free OpenRouter text fallback.`)
       return
     }
     try {
@@ -300,7 +302,7 @@ export function StoryScriptReview({
     if (imageMissing) {
       setSceneImageErrors((prev) => ({
         ...prev,
-        [scene.id]: `The selected image provider is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.`,
+        [scene.id]: `Cloudflare Workers AI is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables to generate images.`,
       }))
       return
     }
@@ -312,7 +314,7 @@ export function StoryScriptReview({
       return next
     })
     try {
-      const blob = await generateSceneImage(connection, { prompt, aspect, provider: imageProvider })
+      const blob = await generateSceneImage(connection, { prompt, aspect })
       onImageChange(scene.imageKey, blob)
     } catch (cause) {
       setSceneImageErrors((prev) => ({
@@ -332,7 +334,7 @@ export function StoryScriptReview({
     if (textMissing) {
       setSceneTextErrors((prev) => ({
         ...prev,
-        [scene.id]: `The selected text provider is not configured. Add ${textInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.`,
+        [scene.id]: `Text generation is not configured. Add ${textInfo?.envVars.join(' and ')} to the project environment variables, or add OPENROUTER_API_KEY to use the free OpenRouter text fallback.`,
       }))
       return
     }
@@ -384,14 +386,13 @@ export function StoryScriptReview({
   const startImageBatch = async () => {
     setError('')
     if (imageMissing) {
-      setError(`The selected image provider is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.`)
+      setError(`Cloudflare Workers AI is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables to generate images.`)
       return
     }
     if (!canBatchImages) return
     try {
       await imageJob.start(() =>
         createImageJob(connection, {
-          provider: imageProvider,
           aspect,
           items: missingImageScenes.map((scene) => ({
             id: scene.id,
@@ -432,10 +433,10 @@ export function StoryScriptReview({
         <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
           <div className="flex flex-col gap-1">
             <p className="text-sm font-semibold">Script writer · {providerLabel(textProvider, textInfo)}</p>
-            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">Writes the outline first, then each scene&apos;s narration, visual cue, and image prompt one at a time. Every completed scene is saved immediately; if a step times out or fails, Continue resumes from the last saved scene.</p>
+            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">Writes the outline first, then each scene&apos;s narration, visual cue, and image prompt one at a time. Every completed scene is saved immediately; if a step times out or fails, Continue resumes from the last saved scene. {textProvider === 'cloudflare' && textFallbackInfo?.available ? 'If Workers AI hits a limit, text automatically falls back to OpenRouter.' : ''}</p>
             {textMissing && (
               <p className="max-w-2xl text-xs leading-relaxed text-destructive">
-                Not configured. Add {textInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.
+                Not configured. Add {textInfo?.envVars.join(' and ')} to the project environment variables, or add OPENROUTER_API_KEY to use the free OpenRouter text fallback.
               </p>
             )}
             <Button type="button" variant="outline" size="sm" className="mt-1 self-start" onClick={onOpenAiSettings}>
@@ -498,7 +499,7 @@ export function StoryScriptReview({
                   </Button>
                   <Button variant="ghost" size="sm" onClick={scriptJob.dismiss}>Dismiss</Button>
                 </div>
-                <p className="text-xs text-destructive/80">Completed scenes are saved. Continuing retries the failed scene and finishes the rest. The provider is never switched silently.</p>
+                <p className="text-xs text-destructive/80">Completed scenes are saved. Continuing retries the failed scene and finishes the rest. Text falls back to OpenRouter only when it is configured; images always use Workers AI.</p>
               </div>
             )}
 
@@ -537,10 +538,10 @@ export function StoryScriptReview({
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div className="flex flex-col gap-1">
                 <p className="text-sm font-semibold">Scene images · {providerLabel(imageProvider, imageInfo)}</p>
-                <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">Generates one realistic image per scene from its image prompt. Each finished image is saved to its scene automatically, and each scene can be generated or retried on its own.</p>
+                <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">Generates one realistic image per scene with Cloudflare Workers AI (FLUX.1 schnell). This applies to AI-written scripts and to narration you paste yourself. Each finished image is saved to its scene automatically, and each scene can be generated or retried on its own.</p>
                 {imageMissing && (
                   <p className="max-w-2xl text-xs leading-relaxed text-destructive">
-                    Not configured. Add {imageInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.
+                    Not configured. Add {imageInfo?.envVars.join(' and ')} to the project environment variables to generate images.
                   </p>
                 )}
               </div>

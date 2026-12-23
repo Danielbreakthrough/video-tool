@@ -1,19 +1,16 @@
 import {
   AiError,
   cloudflareSettings,
+  imageModel,
   mapProviderError,
-  modelsFor,
-  openRouterSettings,
-  parseProvider,
   providerFetch,
   requireProvider,
 } from './config'
-import type { AiAspect, AiProvider } from './types'
+import { IMAGE_PROVIDER, type AiAspect, type AiProvider } from './types'
 
 export interface ImageRequest {
   prompt: string
   aspect: AiAspect
-  provider: AiProvider
 }
 
 export interface GeneratedImage {
@@ -35,7 +32,8 @@ export function parseImageRequest(raw: unknown): ImageRequest {
     throw new AiError(`Image prompts are limited to ${MAX_PROMPT_CHARS} characters (FLUX.1 schnell's maximum).`, 400, 'bad_request')
   }
   const aspect = typeof data.aspect === 'string' && (ASPECTS as string[]).includes(data.aspect) ? (data.aspect as AiAspect) : '16:9'
-  return { prompt, aspect, provider: parseProvider(data.provider) }
+  // Images always use Workers AI; any provider field from an older client is ignored.
+  return { prompt, aspect }
 }
 
 function framing(aspect: AiAspect) {
@@ -87,66 +85,10 @@ async function cloudflareImage(prompt: string): Promise<{ bytes: Buffer; mime: s
   return { bytes, mime: 'image/jpeg' }
 }
 
-async function openRouterImage(prompt: string, aspect: AiAspect): Promise<{ bytes: Buffer; mime: string }> {
-  const or = openRouterSettings()
-  const res = await providerFetch(
-    'openrouter',
-    'https://openrouter.ai/api/v1/images',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${or.apiKey}`,
-        'Content-Type': 'application/json',
-        'X-Title': 'Image Story Studio',
-      },
-      body: JSON.stringify({
-        model: or.imageModel,
-        prompt,
-        response_format: 'b64_json',
-        aspect_ratio: aspect,
-        n: 1,
-      }),
-    },
-    55_000,
-    'image',
-  )
-  const data = (await res.json().catch(() => null)) as
-    | { data?: { b64_json?: unknown; url?: unknown; media_type?: unknown }[] }
-    | null
-  const first = Array.isArray(data?.data) ? data.data[0] : null
-  if (!first) throw new AiError('OpenRouter did not return an image. Try again.', 502, 'invalid_response')
-  let mime = typeof first.media_type === 'string' && first.media_type.startsWith('image/') ? first.media_type : 'image/png'
-
-  if (typeof first.b64_json === 'string' && first.b64_json) {
-    const bytes = Buffer.from(first.b64_json.replace(/^data:[^,]+,/, ''), 'base64')
-    if (!bytes.length) throw new AiError('OpenRouter returned an empty image. Try again.', 502, 'invalid_response')
-    return { bytes, mime }
-  }
-
-  if (typeof first.url === 'string' && /^https:\/\//.test(first.url)) {
-    try {
-      const imageRes = await fetch(first.url, { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
-      if (!imageRes.ok) throw new Error('download failed')
-      const bytes = Buffer.from(await imageRes.arrayBuffer())
-      if (!bytes.length) throw new Error('empty image')
-      const contentType = imageRes.headers.get('content-type')
-      if (contentType?.startsWith('image/')) mime = contentType.split(';')[0]
-      return { bytes, mime }
-    } catch {
-      throw new AiError('OpenRouter generated an image but it could not be downloaded. Try again.', 502, 'provider_error')
-    }
-  }
-
-  throw new AiError('OpenRouter returned an image response without image data. Try again.', 502, 'invalid_response')
-}
-
 export async function generateSceneImage(request: ImageRequest): Promise<GeneratedImage> {
-  const { prompt, aspect, provider } = request
-  requireProvider(provider)
-  const model = modelsFor(provider).image
+  const { prompt, aspect } = request
+  requireProvider(IMAGE_PROVIDER)
   const fullPrompt = buildPrompt(prompt, aspect)
-  const { bytes, mime } = provider === 'cloudflare'
-    ? await cloudflareImage(fullPrompt)
-    : await openRouterImage(fullPrompt, aspect)
-  return { bytes, mime, provider, model }
+  const { bytes, mime } = await cloudflareImage(fullPrompt)
+  return { bytes, mime, provider: IMAGE_PROVIDER, model: imageModel() }
 }

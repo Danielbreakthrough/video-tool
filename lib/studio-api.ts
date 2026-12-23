@@ -230,7 +230,6 @@ export const createScriptJob = (c: Connection, body: ScriptJobRequest) =>
   jsonPost<PublicAiJob>(c, '/api/ai/script', body)
 
 export interface ImageJobRequest {
-  provider: AiProvider
   aspect: AiAspect
   items: { id: string; title: string; prompt: string }[]
 }
@@ -257,7 +256,6 @@ export function aiJobImageUrl(c: Connection, id: string, itemId: string) {
 export interface SceneImageRequest {
   prompt: string
   aspect: AiAspect
-  provider: AiProvider
 }
 
 export async function generateSceneImage(c: Connection, body: SceneImageRequest): Promise<Blob> {

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { modelsFor } from '@/lib/ai/config'
+import { textModelFor } from '@/lib/ai/config'
 import { aiErrorResponse, readJsonBody } from '@/lib/ai/http'
 import { generateFullScript, parseScriptInput } from '@/lib/ai/text'
 import { crossOrigin } from '@/lib/server/request'
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const input = parseScriptInput(await readJsonBody(request))
     const result = await generateFullScript(input)
     return NextResponse.json(
-      { ...result, provider: input.provider, model: modelsFor(input.provider).text },
+      { ...result, provider: input.provider, model: textModelFor(input.provider) },
       { headers: { 'Cache-Control': 'no-store' } },
     )
   } catch (err) {

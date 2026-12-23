@@ -1,5 +1,8 @@
 export type AiProvider = 'cloudflare' | 'openrouter'
 
+// OpenRouter has no free image models, so every image request stays on Workers AI.
+export const IMAGE_PROVIDER: AiProvider = 'cloudflare'
+
 export const AI_PROVIDERS: { id: AiProvider; label: string }[] = [
   { id: 'cloudflare', label: 'Cloudflare Workers AI' },
   { id: 'openrouter', label: 'OpenRouter' },
@@ -26,7 +29,8 @@ export interface AiProviderInfo {
 
 export interface AiCapabilityConfig {
   default: AiProvider
-  providers: Record<AiProvider, AiProviderInfo>
+  fallback?: AiProvider
+  providers: Partial<Record<AiProvider, AiProviderInfo>>
 }
 
 export interface AiConfig {

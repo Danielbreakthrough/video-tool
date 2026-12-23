@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { modelsFor } from '@/lib/ai/config'
+import { textModelFor } from '@/lib/ai/config'
 import { aiErrorResponse, readJsonBody } from '@/lib/ai/http'
 import { parseSceneRewrite, rewriteScene } from '@/lib/ai/text'
 import { crossOrigin } from '@/lib/server/request'
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const input = parseSceneRewrite(await readJsonBody(request))
     const scene = await rewriteScene(input)
     return NextResponse.json(
-      { ...scene, provider: input.provider, model: modelsFor(input.provider).text },
+      { ...scene, provider: input.provider, model: textModelFor(input.provider) },
       { headers: { 'Cache-Control': 'no-store' } },
     )
   } catch (err) {

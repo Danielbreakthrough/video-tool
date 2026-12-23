@@ -8,34 +8,36 @@ import { cn } from '@/lib/utils'
 import type { AiState } from '@/hooks/use-ai-settings'
 import { SelectField } from './fields'
 
-const PROVIDER_OPTIONS: { value: AiProvider; label: string }[] = AI_PROVIDERS.map((provider) => ({
+const TEXT_PROVIDER_OPTIONS: { value: AiProvider; label: string }[] = AI_PROVIDERS.map((provider) => ({
   value: provider.id,
-  label: provider.id === 'cloudflare' ? `${provider.label} (primary)` : `${provider.label} (alternative)`,
+  label: provider.id === 'cloudflare' ? `${provider.label} (primary)` : `${provider.label} (free fallback)`,
 }))
 
 function ProviderStatusList({ capability }: { capability: AiCapabilityConfig }) {
+  const entries = AI_PROVIDERS.flatMap(({ id, label }) => {
+    const info = capability.providers[id]
+    return info ? [{ id, label, info }] : []
+  })
   return (
     <ul className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
-      {AI_PROVIDERS.map(({ id, label }) => {
-        const info = capability.providers[id]
-        return (
-          <li key={id} className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="flex items-center gap-2 font-medium">
-                <span aria-hidden className={cn('size-2 shrink-0 rounded-full', info.available ? 'bg-primary' : 'bg-marker')} />
-                {label}
+      {entries.map(({ id, label, info }) => (
+        <li key={id} className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex items-center gap-2 font-medium">
+              <span aria-hidden className={cn('size-2 shrink-0 rounded-full', info.available ? 'bg-primary' : 'bg-marker')} />
+              {label}
+              {capability.fallback === id && <span className="text-xs font-normal text-muted-foreground">text fallback</span>}
+            </span>
+            <span className="break-all font-mono text-xs text-muted-foreground">{info.model}</span>
+            {!info.available && (
+              <span className="text-xs leading-relaxed text-destructive">
+                Not configured. Add {info.envVars.join(' and ')} to the project environment variables.
               </span>
-              <span className="break-all font-mono text-xs text-muted-foreground">{info.model}</span>
-              {!info.available && (
-                <span className="text-xs leading-relaxed text-destructive">
-                  Not configured. Add {info.envVars.join(' and ')} to the project environment variables.
-                </span>
-              )}
-            </div>
-            <span className="shrink-0 text-xs text-muted-foreground">{info.available ? 'Ready' : 'Missing keys'}</span>
-          </li>
-        )
-      })}
+            )}
+          </div>
+          <span className="shrink-0 text-xs text-muted-foreground">{info.available ? 'Ready' : 'Missing keys'}</span>
+        </li>
+      ))}
     </ul>
   )
 }
@@ -58,7 +60,7 @@ export function AiProviderDialog({
         <DialogHeader>
           <DialogTitle>AI providers</DialogTitle>
           <DialogDescription>
-            Choose the provider for text and images independently. Cloudflare Workers AI is the primary provider; OpenRouter stays available as an optional alternative. API keys are read on the server and never sent to the browser.
+            Cloudflare Workers AI handles every image and is the primary text provider. OpenRouter is used only for text, as a free fallback. API keys are read on the server and never sent to the browser.
           </DialogDescription>
         </DialogHeader>
 
@@ -78,8 +80,8 @@ export function AiProviderDialog({
               label="Text provider"
               value={settings.text}
               onChange={(value) => setProvider('text', value)}
-              options={PROVIDER_OPTIONS}
-              hint="Used for full scripts, per-scene writing, and scene rewrites."
+              options={TEXT_PROVIDER_OPTIONS}
+              hint="Workers AI is tried first; when it is unavailable, rate-limited, or out of its free allocation, text falls back to OpenRouter if OPENROUTER_API_KEY is configured."
             />
             {aiConfig ? (
               <ProviderStatusList capability={aiConfig.text} />
@@ -91,15 +93,11 @@ export function AiProviderDialog({
           <section className="flex flex-col gap-3 border-t pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Image generation</h3>
-              <span className="text-xs text-muted-foreground">Scene images</span>
+              <span className="text-xs text-muted-foreground">Scene images · Workers AI only</span>
             </div>
-            <SelectField
-              label="Image provider"
-              value={settings.image}
-              onChange={(value) => setProvider('image', value)}
-              options={PROVIDER_OPTIONS}
-              hint="Cloudflare uses FLUX.1 schnell. OpenRouter uses your configured image model and may charge per image."
-            />
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Every scene image uses Cloudflare Workers AI (FLUX.1 schnell). OpenRouter&apos;s image models are paid, so it is never used for images. Manual scripts and pasted narration use the same image generator.
+            </p>
             {aiConfig ? (
               <ProviderStatusList capability={aiConfig.image} />
             ) : (
@@ -109,7 +107,7 @@ export function AiProviderDialog({
 
           <p className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">
             <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
-            No provider is switched silently. If the selected provider is missing credentials, hits a limit, or fails, generation stops with a clear error so you can retry or change the provider here.
+            Text only falls back to OpenRouter when it is configured; if both text providers fail (or Workers AI is missing for images), generation stops with a clear error so you can retry.
           </p>
         </div>
 

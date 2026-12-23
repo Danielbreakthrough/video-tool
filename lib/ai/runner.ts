@@ -2,9 +2,10 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
   AiError,
-  modelsFor,
-  parseProvider,
+  imageModel,
   requireProvider,
+  requireTextProvider,
+  textModelFor,
 } from './config'
 import { generateSceneImage, parseImageRequest } from './image'
 import {
@@ -21,15 +22,17 @@ import {
   writeAiJob,
 } from './store'
 import { generateOutline, parseScriptInput, scriptTargets, writeScene, type ScriptInput } from './text'
-import type {
-  AiAspect,
-  AiImageItem,
-  AiImageJob,
-  AiJob,
-  AiScriptJob,
-  AiScriptOutline,
-  AiScriptScene,
-  PublicAiJob,
+import {
+  IMAGE_PROVIDER,
+  type AiAspect,
+  type AiImageItem,
+  type AiImageJob,
+  type AiJob,
+  type AiProvider,
+  type AiScriptJob,
+  type AiScriptOutline,
+  type AiScriptScene,
+  type PublicAiJob,
 } from './types'
 
 // Keep each serverless step well under the route's 60 second limit. The client
@@ -49,9 +52,14 @@ function doneCount(job: AiImageJob) {
   return job.items.filter((item) => item.status === 'done').length
 }
 
-function providerRequiredFor(provider: ReturnType<typeof parseProvider>, kind: 'text' | 'image') {
-  requireProvider(provider)
-  return modelsFor(provider)[kind]
+function textModelRequired(provider: AiProvider) {
+  requireTextProvider(provider)
+  return textModelFor(provider)
+}
+
+function imageModelRequired() {
+  requireProvider(IMAGE_PROVIDER)
+  return imageModel()
 }
 
 function clearCurrent(job: AiJob) {
@@ -62,7 +70,7 @@ function clearCurrent(job: AiJob) {
 export async function createScriptJob(raw: unknown): Promise<PublicAiJob> {
   await cleanOldAiJobs()
   const input = parseScriptInput(raw)
-  const model = providerRequiredFor(input.provider, 'text')
+  const model = textModelRequired(input.provider)
   const { targetWords, sceneCount } = scriptTargets(input.durationMinutes)
   const id = newAiJobId()
   const now = Date.now()
@@ -102,8 +110,8 @@ export async function createImageJob(raw: unknown): Promise<PublicAiJob> {
     throw new AiError('Check the image generation request.', 400, 'bad_request')
   }
   const body = raw as Record<string, unknown>
-  const provider = parseProvider(body.provider)
-  const model = providerRequiredFor(provider, 'image')
+  const provider = IMAGE_PROVIDER
+  const model = imageModelRequired()
   const aspect: AiAspect =
     typeof body.aspect === 'string' && (ASPECTS as string[]).includes(body.aspect) ? (body.aspect as AiAspect) : '16:9'
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > MAX_IMAGE_ITEMS) {
@@ -124,7 +132,7 @@ export async function createImageJob(raw: unknown): Promise<PublicAiJob> {
     if (!prompt) throw new AiError('Every selected scene needs an image prompt.', 400, 'bad_request')
     if (prompt.length > 2000) throw new AiError("Image prompts are limited to 2000 characters (FLUX.1 schnell's maximum).", 400, 'bad_request')
     const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 80) : 'Scene'
-    parseImageRequest({ prompt, aspect, provider })
+    parseImageRequest({ prompt, aspect })
     items.push({ id, title, prompt, status: 'pending' })
   }
   const id = newAiJobId()
@@ -213,7 +221,7 @@ async function stepImageJob(job: AiImageJob, startedAt: number, id: string) {
     job.currentItem = index + 1
     job.message = `Generating image ${doneCount(job) + 1} of ${total}: ${item.title}`
     try {
-      const image = await generateSceneImage({ prompt: item.prompt, aspect: job.aspect, provider: job.provider })
+      const image = await generateSceneImage({ prompt: item.prompt, aspect: job.aspect })
       if (isAiCancelRequested(id)) return
       const filesDir = aiJobFilesDir(job.id)
       await fsp.mkdir(filesDir, { recursive: true })

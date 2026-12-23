@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
-import { aiProviderLabel } from '@/lib/ai/types'
+import { IMAGE_PROVIDER, aiProviderLabel } from '@/lib/ai/types'
 import { sceneNotices } from '@/lib/studio-estimate'
 import { generateSceneImage, type Connection } from '@/lib/studio-api'
 import { SCENE_TYPES, TRANSITION_LABELS, TRANSITIONS, type Scene, type SceneType } from '@/lib/studio-types'
@@ -67,9 +67,9 @@ export function SceneEditor({
   const notices = sceneNotices(project, scene, hasImage)
   const [generatingImage, setGeneratingImage] = useState(false)
   const [imageError, setImageError] = useState('')
-  const imageInfo = ai.config?.ai.image.providers[ai.settings.image]
+  const imageInfo = ai.config?.ai.image.providers[IMAGE_PROVIDER]
   const imageMissing = !!imageInfo && !imageInfo.available
-  const imageProviderLabel = imageInfo ? `${aiProviderLabel(ai.settings.image)} · ${imageInfo.model}` : aiProviderLabel(ai.settings.image)
+  const imageProviderLabel = imageInfo ? `${aiProviderLabel(IMAGE_PROVIDER)} · ${imageInfo.model}` : aiProviderLabel(IMAGE_PROVIDER)
 
   const changeType = (type: SceneType) => {
     set({ type, imageKey: type === 'image' || type === 'sketch' ? scene.imageKey || Math.random().toString(36).slice(2, 10) : scene.imageKey })
@@ -82,7 +82,7 @@ export function SceneEditor({
       return
     }
     if (imageMissing) {
-      setImageError(`The selected image provider is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.`)
+      setImageError(`Cloudflare Workers AI is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables to generate images.`)
       return
     }
     const key = scene.imageKey || Math.random().toString(36).slice(2, 10)
@@ -90,7 +90,7 @@ export function SceneEditor({
     setGeneratingImage(true)
     setImageError('')
     try {
-      const blob = await generateSceneImage(connection, { prompt, aspect: project.aspect, provider: ai.settings.image })
+      const blob = await generateSceneImage(connection, { prompt, aspect: project.aspect })
       studio.setImage(key, blob)
     } catch (cause) {
       setImageError(cause instanceof Error ? cause.message : 'Image generation failed. Try again.')

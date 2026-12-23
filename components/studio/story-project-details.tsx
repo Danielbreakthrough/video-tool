@@ -5,7 +5,7 @@ import { Field, SelectField } from '@/components/studio/fields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { aiProviderLabel } from '@/lib/ai/types'
+import { IMAGE_PROVIDER, aiProviderLabel } from '@/lib/ai/types'
 import { VOICES, type Project } from '@/lib/studio-types'
 import type { AiState } from '@/hooks/use-ai-settings'
 
@@ -47,9 +47,11 @@ export function StoryProjectDetails({
   const voices = VOICES.filter((voice) => voice.id.startsWith(selectedLanguage.prefix))
   const targetWords = value.durationMinutes * 130
   const textInfo = ai.config?.ai.text.providers[ai.settings.text]
-  const imageInfo = ai.config?.ai.image.providers[ai.settings.image]
+  const textFallback = ai.config?.ai.text.fallback
+  const textFallbackInfo = ai.settings.text === 'cloudflare' && textFallback ? ai.config?.ai.text.providers[textFallback] : undefined
+  const imageInfo = ai.config?.ai.image.providers[IMAGE_PROVIDER]
   const missing = [
-    textInfo && !textInfo.available ? textInfo.envVars : null,
+    textInfo && !textInfo.available && !textFallbackInfo?.available ? textInfo.envVars : null,
     imageInfo && !imageInfo.available ? imageInfo.envVars : null,
   ].flatMap((vars) => vars ?? [])
   const uniqueMissing = Array.from(new Set(missing))
@@ -102,11 +104,12 @@ export function StoryProjectDetails({
       <div className="flex flex-col gap-4 border-t pt-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex max-w-xl flex-col gap-2">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Script drafting uses {aiProviderLabel(ai.settings.text)} and scene images use {aiProviderLabel(ai.settings.image)}. Cloudflare Workers AI is the primary provider; OpenRouter is optional. Manual writing and image uploads work without keys.
+            Script drafting uses {aiProviderLabel(ai.settings.text)}
+            {ai.settings.text === 'cloudflare' ? ' (falling back to free OpenRouter text when configured)' : ''}, and scene images always use Cloudflare Workers AI. Manual writing and image uploads work without keys.
           </p>
           {uniqueMissing.length > 0 && (
             <p className="text-xs leading-relaxed text-destructive">
-              The selected provider is not configured. Add {uniqueMissing.join(', ')} to the project environment variables, or pick another provider in AI settings.
+              A required AI provider is not configured. Add {uniqueMissing.join(', ')} to the project environment variables.
             </p>
           )}
           <Button type="button" variant="outline" size="sm" className="self-start" onClick={onOpenAiSettings}>

@@ -1,11 +1,11 @@
 import {
   AiError,
   cloudflareSettings,
-  modelsFor,
   openRouterSettings,
   parseProvider,
   providerFetch,
   requireProvider,
+  textFallbackFor,
 } from './config'
 import { aiProviderLabel, type AiProvider, type AiScriptOutline } from './types'
 
@@ -180,10 +180,15 @@ function contentFromOpenRouter(content: unknown): string {
   return ''
 }
 
-async function callText(
-  provider: AiProvider,
-  options: { system: string; user: string; schema: Record<string, unknown>; maxTokens: number; timeoutMs: number },
-): Promise<unknown> {
+interface TextCallOptions {
+  system: string
+  user: string
+  schema: Record<string, unknown>
+  maxTokens: number
+  timeoutMs: number
+}
+
+async function callTextOnce(provider: AiProvider, options: TextCallOptions): Promise<unknown> {
   requireProvider(provider)
   const messages = [
     { role: 'system', content: options.system },
@@ -245,6 +250,27 @@ async function callText(
     throw new AiError('OpenRouter returned an empty response. Retry to generate again.', 502, 'invalid_response')
   }
   return parseJsonLoose(provider, content)
+}
+
+async function callText(provider: AiProvider, options: TextCallOptions): Promise<unknown> {
+  const fallback = textFallbackFor(provider)
+  if (!fallback) return callTextOnce(provider, options)
+  try {
+    return await callTextOnce(provider, options)
+  } catch (err) {
+    if (!(err instanceof AiError) || err.code === 'bad_request') throw err
+    try {
+      return await callTextOnce(fallback, options)
+    } catch (fallbackErr) {
+      const first = err.message
+      const second = fallbackErr instanceof Error ? fallbackErr.message : 'the fallback request failed.'
+      throw new AiError(
+        `${aiProviderLabel(provider)} failed and the ${aiProviderLabel(fallback)} fallback also failed. ${first} ${second}`,
+        fallbackErr instanceof AiError ? fallbackErr.status : 502,
+        fallbackErr instanceof AiError ? fallbackErr.code : 'provider_error',
+      )
+    }
+  }
 }
 
 function mapCloudflareBodyError(data: unknown): AiError {

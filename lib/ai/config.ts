@@ -25,12 +25,12 @@ export class AiError extends Error {
 const CLOUDFLARE_ENV = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN']
 const OPENROUTER_ENV = ['OPENROUTER_API_KEY']
 
-// Models verified against Cloudflare's Workers AI catalog and OpenRouter's model list.
+// Models verified against Cloudflare's Workers AI catalog and OpenRouter's free model router.
 // The text model supports Workers AI JSON mode; FLUX.1 schnell is text-to-image only.
+// OpenRouter is text-only here because its image models are paid.
 const DEFAULT_CLOUDFLARE_TEXT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 const DEFAULT_CLOUDFLARE_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell'
 const DEFAULT_OPENROUTER_TEXT_MODEL = 'openrouter/free'
-const DEFAULT_OPENROUTER_IMAGE_MODEL = 'recraft/recraft-v4.1-flash-v2'
 
 function env(name: string) {
   return process.env[name]?.trim() ?? ''
@@ -49,17 +49,15 @@ export function openRouterSettings() {
   return {
     apiKey: env('OPENROUTER_API_KEY'),
     textModel: env('OPENROUTER_TEXT_MODEL') || DEFAULT_OPENROUTER_TEXT_MODEL,
-    imageModel: env('OPENROUTER_IMAGE_MODEL') || DEFAULT_OPENROUTER_IMAGE_MODEL,
   }
 }
 
-export function modelsFor(provider: AiProvider) {
-  if (provider === 'cloudflare') {
-    const cf = cloudflareSettings()
-    return { text: cf.textModel, image: cf.imageModel }
-  }
-  const or = openRouterSettings()
-  return { text: or.textModel, image: or.imageModel }
+export function textModelFor(provider: AiProvider) {
+  return provider === 'cloudflare' ? cloudflareSettings().textModel : openRouterSettings().textModel
+}
+
+export function imageModel() {
+  return cloudflareSettings().imageModel
 }
 
 export function providerEnvVars(provider: AiProvider) {
@@ -74,20 +72,35 @@ export function isProviderConfigured(provider: AiProvider) {
   return Boolean(openRouterSettings().apiKey)
 }
 
-export function requireProvider(provider: AiProvider) {
-  if (isProviderConfigured(provider)) return
+function notConfiguredError(provider: AiProvider) {
   if (provider === 'cloudflare') {
-    throw new AiError(
+    return new AiError(
       'Cloudflare Workers AI is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to the project environment variables.',
       503,
       'not_configured',
     )
   }
-  throw new AiError(
+  return new AiError(
     'OpenRouter is not configured. Add OPENROUTER_API_KEY to the project environment variables.',
     503,
     'not_configured',
   )
+}
+
+export function requireProvider(provider: AiProvider) {
+  if (isProviderConfigured(provider)) return
+  throw notConfiguredError(provider)
+}
+
+// Workers AI is the text primary; OpenRouter is the optional fallback when it is configured.
+export function textFallbackFor(provider: AiProvider): AiProvider | null {
+  if (provider === 'cloudflare' && isProviderConfigured('openrouter')) return 'openrouter'
+  return null
+}
+
+export function requireTextProvider(provider: AiProvider) {
+  if (isProviderConfigured(provider) || textFallbackFor(provider)) return
+  throw notConfiguredError(provider)
 }
 
 export function parseProvider(value: unknown, fallback: AiProvider = 'cloudflare'): AiProvider {
@@ -96,26 +109,40 @@ export function parseProvider(value: unknown, fallback: AiProvider = 'cloudflare
   throw new AiError('Unknown AI provider. Choose Cloudflare Workers AI or OpenRouter.', 400, 'bad_request')
 }
 
-function capability(kind: 'text' | 'image'): AiCapabilityConfig {
+function textCapability(): AiCapabilityConfig {
   return {
     default: 'cloudflare',
+    fallback: 'openrouter',
     providers: {
       cloudflare: {
         available: isProviderConfigured('cloudflare'),
-        model: modelsFor('cloudflare')[kind],
+        model: cloudflareSettings().textModel,
         envVars: [...CLOUDFLARE_ENV],
       },
       openrouter: {
         available: isProviderConfigured('openrouter'),
-        model: modelsFor('openrouter')[kind],
+        model: openRouterSettings().textModel,
         envVars: [...OPENROUTER_ENV],
       },
     },
   }
 }
 
+function imageCapability(): AiCapabilityConfig {
+  return {
+    default: 'cloudflare',
+    providers: {
+      cloudflare: {
+        available: isProviderConfigured('cloudflare'),
+        model: imageModel(),
+        envVars: [...CLOUDFLARE_ENV],
+      },
+    },
+  }
+}
+
 export function aiConfigPublic(): { text: AiCapabilityConfig; image: AiCapabilityConfig } {
-  return { text: capability('text'), image: capability('image') }
+  return { text: textCapability(), image: imageCapability() }
 }
 
 function errorDetail(body: unknown): string {
