@@ -1,14 +1,15 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Clapperboard, PenLine } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import type { AiState } from '@/hooks/use-ai-settings'
 import type { Studio } from '@/hooks/use-studio'
 import type { Connection } from '@/lib/studio-api'
-import { newScene, type Project } from '@/lib/studio-types'
+import { newScene, type Project, type StoryDraftScene } from '@/lib/studio-types'
 import { RenderPanel } from './render-panel'
 import { StoryProjectDetails, type StoryDetails } from './story-project-details'
-import { StoryScriptReview, type StoryDraftScene } from './story-script-review'
+import { StoryScriptReview } from './story-script-review'
 
 const steps = ['Idea', 'Script & images', 'Render'] as const
 
@@ -27,15 +28,19 @@ function savedStoryDraft(project: Project): StoryDraftScene[] {
 export function StoryCreator({
   studio,
   connection,
+  ai,
   onNeedConnection,
   onOpenEditor,
+  onOpenAiSettings,
 }: {
   studio: Studio
   connection: Connection
+  ai: AiState
   onNeedConnection: () => void
   onOpenEditor: () => void
+  onOpenAiSettings: () => void
 }) {
-  const { project, assets } = studio
+  const { project, assets, update } = studio
   const [step, setStep] = useState<0 | 1 | 2>(() => project.scenes.some((scene) => scene.type === 'image') ? 2 : 0)
   const [details, setDetails] = useState<StoryDetails>(() => ({
     title: project.storyMode ? project.banner : '',
@@ -44,8 +49,19 @@ export function StoryCreator({
     language: project.language || 'English (US)',
     voice: project.voice || 'en-US-GuyNeural',
   }))
-  const [draftScenes, setDraftScenes] = useState<StoryDraftScene[]>(() => savedStoryDraft(project))
+  const [draftScenes, setDraftScenesState] = useState<StoryDraftScene[]>(() =>
+    project.storyDraft?.length ? project.storyDraft : savedStoryDraft(project),
+  )
   const [stepError, setStepError] = useState('')
+
+  // Every draft change (including each AI-completed scene) is saved into the project.
+  const setDraftScenes = useCallback(
+    (next: StoryDraftScene[]) => {
+      setDraftScenesState(next)
+      update({ storyDraft: next })
+    },
+    [update],
+  )
 
   const updateDetails = (next: StoryDetails) => {
     setDetails(next)
@@ -100,6 +116,7 @@ export function StoryCreator({
       hand: false,
       noVoice: false,
       scenes,
+      storyDraft: draftScenes,
     }, true)
     setStepError('')
     setStep(2)
@@ -154,14 +171,25 @@ export function StoryCreator({
 
         {stepError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{stepError}</p>}
 
-        {step === 0 && <StoryProjectDetails value={details} onChange={updateDetails} onContinue={continueToScript} />}
+        {step === 0 && (
+          <StoryProjectDetails
+            value={details}
+            onChange={updateDetails}
+            onContinue={continueToScript}
+            ai={ai}
+            onOpenAiSettings={onOpenAiSettings}
+          />
+        )}
         {step === 1 && (
           <StoryScriptReview
             details={details}
+            aspect={project.aspect}
             savedScenes={project.scenes}
             draftScenes={draftScenes}
             assets={assets}
             connection={connection}
+            ai={ai}
+            onOpenAiSettings={onOpenAiSettings}
             onImageChange={studio.setImage}
             onDraftChange={setDraftScenes}
             onDetailsChange={updateDetails}

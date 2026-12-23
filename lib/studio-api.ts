@@ -1,3 +1,9 @@
+import type {
+  AiAspect,
+  AiConfig,
+  AiProvider,
+  PublicAiJob,
+} from './ai/types'
 import type { Project } from './studio-types'
 
 export interface Connection {
@@ -200,3 +206,108 @@ export async function startRender(
     body: form,
   })
 }
+
+export const fetchAiConfig = (c: Connection) => call<AiConfig>(c, '/api/config')
+
+function jsonPost<T>(c: Connection, path: string, body: unknown) {
+  return call<T>(c, path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export interface ScriptJobRequest {
+  title: string
+  description: string
+  durationMinutes: number
+  language: string
+  voice: string
+  provider: AiProvider
+}
+
+export const createScriptJob = (c: Connection, body: ScriptJobRequest) =>
+  jsonPost<PublicAiJob>(c, '/api/ai/script', body)
+
+export interface ImageJobRequest {
+  provider: AiProvider
+  aspect: AiAspect
+  items: { id: string; title: string; prompt: string }[]
+}
+
+export const createImageJob = (c: Connection, body: ImageJobRequest) =>
+  jsonPost<PublicAiJob>(c, '/api/ai/images', body)
+
+export const fetchAiJob = (c: Connection, id: string) =>
+  call<PublicAiJob>(c, `/api/ai/jobs/${id}`)
+
+export const stepAiJob = (c: Connection, id: string, version?: number) =>
+  jsonPost<PublicAiJob>(c, `/api/ai/jobs/${id}/step`, version === undefined ? {} : { version })
+
+export const retryAiJob = (c: Connection, id: string, index?: number) =>
+  jsonPost<PublicAiJob>(c, `/api/ai/jobs/${id}/retry`, index === undefined ? {} : { index })
+
+export const cancelAiJob = (c: Connection, id: string) =>
+  jsonPost<PublicAiJob>(c, `/api/ai/jobs/${id}/cancel`, {})
+
+export function aiJobImageUrl(c: Connection, id: string, itemId: string) {
+  return `${c.url}/api/ai/jobs/${id}/image/${encodeURIComponent(itemId)}`
+}
+
+export interface SceneImageRequest {
+  prompt: string
+  aspect: AiAspect
+  provider: AiProvider
+}
+
+export async function generateSceneImage(c: Connection, body: SceneImageRequest): Promise<Blob> {
+  let res: Response
+  try {
+    res = await fetch(`${c.url}/api/ai/image`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(c.password ? { 'X-Password': c.password } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError('Cannot reach the image generator. Check your connection and try again.', 0)
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new ApiError(data.error || `Image generation failed (${res.status}).`, res.status)
+  }
+  const blob = await res.blob()
+  if (!blob.size) throw new ApiError('The image generator returned an empty image. Try again.', 502)
+  return blob
+}
+
+export interface SceneRewriteRequest {
+  provider: AiProvider
+  title: string
+  description: string
+  language: string
+  sceneIndex: number
+  sceneCount: number
+  sceneTitle: string
+  narration: string
+  visualCue: string
+  imagePrompt: string
+  previousNarration: string
+  nextTitle: string
+}
+
+export interface SceneRewriteResult {
+  title: string
+  narration: string
+  visualCue: string
+  imagePrompt: string
+  provider: AiProvider
+  model: string
+}
+
+export const regenerateSceneText = (c: Connection, body: SceneRewriteRequest) =>
+  jsonPost<SceneRewriteResult>(c, '/api/ai/scene', body)
+
+export type { AiConfig, AiProvider, PublicAiJob } from './ai/types'

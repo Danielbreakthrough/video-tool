@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import useSWR from 'swr'
 import { toast } from 'sonner'
-import { Download, FileUp, LayoutTemplate, PenLine, RotateCcw, Server } from 'lucide-react'
+import { Download, FileUp, LayoutTemplate, PenLine, RotateCcw, Server, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { fetchHealth, type Connection } from '@/lib/studio-api'
@@ -15,12 +15,14 @@ export function StudioHeader({
   studio,
   connection,
   onOpenConnection,
+  onOpenAiProviders,
   onOpenScript,
   onOpenStoryCreator,
 }: {
   studio: Studio
   connection: Connection
   onOpenConnection: () => void
+  onOpenAiProviders: () => void
   onOpenScript: () => void
   onOpenStoryCreator: () => void
 }) {
@@ -70,6 +72,10 @@ export function StudioHeader({
         <Button variant="ghost" size="sm" className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground" onClick={onOpenStoryCreator}>
           <PenLine aria-hidden />
           Cartoon creator
+        </Button>
+        <Button variant="ghost" size="sm" className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground" onClick={onOpenAiProviders}>
+          <Sparkles aria-hidden />
+          AI providers
         </Button>
         <Button variant="ghost" size="sm" className="text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground" onClick={() => setTemplatesOpen(true)}>
           <LayoutTemplate aria-hidden />

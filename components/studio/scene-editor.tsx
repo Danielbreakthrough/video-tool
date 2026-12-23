@@ -1,11 +1,16 @@
 'use client'
 
-import { useId } from 'react'
+import { useId, useState } from 'react'
+import { Loader2, Sparkles } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
+import { aiProviderLabel } from '@/lib/ai/types'
 import { sceneNotices } from '@/lib/studio-estimate'
+import { generateSceneImage, type Connection } from '@/lib/studio-api'
 import { SCENE_TYPES, TRANSITION_LABELS, TRANSITIONS, type Scene, type SceneType } from '@/lib/studio-types'
+import type { AiState } from '@/hooks/use-ai-settings'
 import type { Studio } from '@/hooks/use-studio'
 import { Field, FilePick, NoticeList, SelectField, SliderField, SwitchField } from './fields'
 
@@ -43,14 +48,55 @@ function TextInput({ label, value, onChange, placeholder, hint }: { label: strin
   )
 }
 
-export function SceneEditor({ studio, scene, index }: { studio: Studio; scene: Scene; index: number }) {
+export function SceneEditor({
+  studio,
+  scene,
+  index,
+  connection,
+  ai,
+}: {
+  studio: Studio
+  scene: Scene
+  index: number
+  connection: Connection
+  ai: AiState
+}) {
   const { project, assets } = studio
   const set = (patch: Partial<Scene>) => studio.updateScene(scene.id, patch)
   const hasImage = !!(scene.imageKey && assets.images[scene.imageKey])
   const notices = sceneNotices(project, scene, hasImage)
+  const [generatingImage, setGeneratingImage] = useState(false)
+  const [imageError, setImageError] = useState('')
+  const imageInfo = ai.config?.ai.image.providers[ai.settings.image]
+  const imageMissing = !!imageInfo && !imageInfo.available
+  const imageProviderLabel = imageInfo ? `${aiProviderLabel(ai.settings.image)} · ${imageInfo.model}` : aiProviderLabel(ai.settings.image)
 
   const changeType = (type: SceneType) => {
     set({ type, imageKey: type === 'image' || type === 'sketch' ? scene.imageKey || Math.random().toString(36).slice(2, 10) : scene.imageKey })
+  }
+
+  const generateImage = async () => {
+    const prompt = (scene.imagePrompt || '').trim()
+    if (!prompt) {
+      setImageError('Write an image prompt first, then generate the image.')
+      return
+    }
+    if (imageMissing) {
+      setImageError(`The selected image provider is not configured. Add ${imageInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.`)
+      return
+    }
+    const key = scene.imageKey || Math.random().toString(36).slice(2, 10)
+    if (!scene.imageKey) set({ imageKey: key })
+    setGeneratingImage(true)
+    setImageError('')
+    try {
+      const blob = await generateSceneImage(connection, { prompt, aspect: project.aspect, provider: ai.settings.image })
+      studio.setImage(key, blob)
+    } catch (cause) {
+      setImageError(cause instanceof Error ? cause.message : 'Image generation failed. Try again.')
+    } finally {
+      setGeneratingImage(false)
+    }
   }
 
   return (
@@ -101,12 +147,42 @@ export function SceneEditor({ studio, scene, index }: { studio: Studio; scene: S
       )}
       {(scene.type === 'image' || scene.type === 'sketch') && (
         <>
+          {scene.type === 'image' && (
+            <>
+              <TextArea
+                label="AI image prompt"
+                rows={3}
+                value={scene.imagePrompt || ''}
+                onChange={(v) => set({ imagePrompt: v })}
+                placeholder="Describe the realistic image you want for this scene…"
+                hint={`Used by Generate image. Each image is generated for this scene only and saved to it automatically.`}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void generateImage()}
+                  disabled={generatingImage || imageMissing || !(scene.imagePrompt || '').trim()}
+                >
+                  {generatingImage ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+                  {generatingImage ? 'Generating image…' : hasImage ? 'Regenerate image' : 'Generate image'}
+                </Button>
+                <span className="text-xs text-muted-foreground">{imageProviderLabel}</span>
+              </div>
+              {imageMissing && (
+                <p className="text-xs leading-relaxed text-destructive">
+                  Not configured. Add {imageInfo?.envVars.join(' and ')} to the project environment variables, or choose another provider in AI settings.
+                </p>
+              )}
+              {imageError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs leading-relaxed text-destructive">{imageError}</p>}
+            </>
+          )}
           <FilePick
             label={scene.type === 'image' ? 'Photo' : 'Picture to sketch'}
             accept="image/png,image/jpeg,image/webp,image/gif"
             file={hasImage ? assets.images[scene.imageKey!] : undefined}
             onChange={(f) => scene.imageKey && studio.setImage(scene.imageKey, f)}
-            hint={scene.type === 'sketch' ? 'Clear pictures with simple shapes look best when hand-drawn.' : 'Shown full screen with a slow zoom.'}
+            hint={scene.type === 'sketch' ? 'Clear pictures with simple shapes look best when hand-drawn.' : 'Generated above, or upload your own photo. Shown full screen with a slow zoom.'}
           />
           {scene.type === 'image' && <SelectField label="Camera motion" value={scene.zoom || (index % 2 === 0 ? 'in' : 'out')} onChange={(zoom) => set({ zoom })} options={[{ value: 'in', label: 'Slow zoom in' }, { value: 'out', label: 'Slow zoom out' }]} hint="The image slowly zooms in or out while its scene plays." />}
           <TextArea label="Caption" rows={2} value={scene.lines} onChange={(v) => set({ lines: v })} placeholder="A short label or explanation for the image" hint={<>Describe what viewers should notice. {MARKUP_HELP}</>} />

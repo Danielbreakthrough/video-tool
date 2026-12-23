@@ -76,8 +76,19 @@ export interface Scene {
   zoom?: 'in' | 'out'
 }
 
+export interface StoryDraftScene {
+  id: string
+  title: string
+  narration: string
+  visualCue: string
+  imagePrompt: string
+  imageKey: string
+  zoom: 'in' | 'out'
+}
+
 export interface Project {
   storyMode: boolean
+  storyDraft?: StoryDraftScene[]
   description: string
   durationMinutes: 2 | 5 | 10 | 15 | 20 | 30
   language: string

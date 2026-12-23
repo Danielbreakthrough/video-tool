@@ -1,10 +1,13 @@
 'use client'
 
+import { Sparkles } from 'lucide-react'
 import { Field, SelectField } from '@/components/studio/fields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { aiProviderLabel } from '@/lib/ai/types'
 import { VOICES, type Project } from '@/lib/studio-types'
+import type { AiState } from '@/hooks/use-ai-settings'
 
 const durationOptions: Project['durationMinutes'][] = [2, 5, 10, 15, 20, 30]
 const languageOptions = [
@@ -31,14 +34,25 @@ export function StoryProjectDetails({
   value,
   onChange,
   onContinue,
+  ai,
+  onOpenAiSettings,
 }: {
   value: StoryDetails
   onChange: (next: StoryDetails) => void
   onContinue: () => void
+  ai: AiState
+  onOpenAiSettings: () => void
 }) {
   const selectedLanguage = languageOptions.find((option) => option.label === value.language) ?? languageOptions[0]
   const voices = VOICES.filter((voice) => voice.id.startsWith(selectedLanguage.prefix))
   const targetWords = value.durationMinutes * 130
+  const textInfo = ai.config?.ai.text.providers[ai.settings.text]
+  const imageInfo = ai.config?.ai.image.providers[ai.settings.image]
+  const missing = [
+    textInfo && !textInfo.available ? textInfo.envVars : null,
+    imageInfo && !imageInfo.available ? imageInfo.envVars : null,
+  ].flatMap((vars) => vars ?? [])
+  const uniqueMissing = Array.from(new Set(missing))
 
   return (
     <section aria-labelledby="story-details-heading" className="flex flex-col gap-6 rounded-2xl border bg-card p-5 shadow-sm md:p-8">
@@ -85,8 +99,21 @@ export function StoryProjectDetails({
         />
       </div>
 
-      <div className="flex flex-col gap-4 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-        <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">Script drafting runs on your Python render backend using OpenRouter&apos;s openrouter/free model. Configure OPENROUTER_API_KEY on that backend service; manual writing works without it.</p>
+      <div className="flex flex-col gap-4 border-t pt-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex max-w-xl flex-col gap-2">
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Script drafting uses {aiProviderLabel(ai.settings.text)} and scene images use {aiProviderLabel(ai.settings.image)}. Cloudflare Workers AI is the primary provider; OpenRouter is optional. Manual writing and image uploads work without keys.
+          </p>
+          {uniqueMissing.length > 0 && (
+            <p className="text-xs leading-relaxed text-destructive">
+              The selected provider is not configured. Add {uniqueMissing.join(', ')} to the project environment variables, or pick another provider in AI settings.
+            </p>
+          )}
+          <Button type="button" variant="outline" size="sm" className="self-start" onClick={onOpenAiSettings}>
+            <Sparkles aria-hidden />
+            AI provider settings
+          </Button>
+        </div>
         <Button size="lg" onClick={onContinue} disabled={!value.title.trim() || !value.description.trim()}>Continue to script <span aria-hidden>→</span></Button>
       </div>
     </section>
